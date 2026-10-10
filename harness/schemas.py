@@ -1,6 +1,6 @@
 """
 Data schemas and contracts for the Deterministic State Machine.
-Defines Structured Output contracts, Task Frames, and State definitions.
+Defines Structured Output contracts, Task Frames, Strict Mode definitions, and State definitions.
 """
 
 from __future__ import annotations
@@ -9,6 +9,12 @@ from enum import Enum
 import json
 import time
 from typing import Any, Dict, List, Optional
+
+
+class StrictLevel(str, Enum):
+    LENIENT = "lenient"
+    STRICT = "strict"
+    HARDCORE = "hardcore"
 
 
 class AgentAction(str, Enum):
@@ -42,6 +48,30 @@ class SystemState(str, Enum):
     BLOCKED = "BLOCKED"
     ESCALATED = "ESCALATED"
     COMPLETED = "COMPLETED"
+
+
+@dataclass
+class VerificationReceipt:
+    timestamp: float = field(default_factory=time.time)
+    gate_type: str = "LIGHTWEIGHT_STATIC"
+    verified_files: List[str] = field(default_factory=list)
+    exit_code: int = 0
+    status: str = "PASSED"
+    details: str = ""
+
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> VerificationReceipt:
+        return cls(
+            timestamp=float(data.get("timestamp", time.time())),
+            gate_type=str(data.get("gate_type", "LIGHTWEIGHT_STATIC")),
+            verified_files=list(data.get("verified_files", [])),
+            exit_code=int(data.get("exit_code", 0)),
+            status=str(data.get("status", "PASSED")),
+            details=str(data.get("details", "")),
+        )
 
 
 @dataclass
@@ -84,7 +114,10 @@ class TaskFrame:
     assigned_agent: str = "backend_agent"
     status: TaskStatus = TaskStatus.PENDING
     artifacts: List[str] = field(default_factory=list)
+    allowed_files: List[str] = field(default_factory=list)
+    max_lines_changed: int = 200
     budget: TaskBudget = field(default_factory=TaskBudget)
+    verification_receipt: Optional[VerificationReceipt] = None
     metadata: Dict[str, Any] = field(default_factory=dict)
     created_at: float = field(default_factory=time.time)
     updated_at: float = field(default_factory=time.time)
@@ -98,7 +131,10 @@ class TaskFrame:
             "assigned_agent": self.assigned_agent,
             "status": self.status.value if isinstance(self.status, TaskStatus) else str(self.status),
             "artifacts": list(self.artifacts),
+            "allowed_files": list(self.allowed_files),
+            "max_lines_changed": self.max_lines_changed,
             "budget": self.budget.to_dict(),
+            "verification_receipt": self.verification_receipt.to_dict() if self.verification_receipt else None,
             "metadata": dict(self.metadata),
             "created_at": self.created_at,
             "updated_at": self.updated_at,
@@ -115,6 +151,9 @@ class TaskFrame:
         budget_data = data.get("budget", {})
         budget = TaskBudget.from_dict(budget_data) if isinstance(budget_data, dict) else TaskBudget()
 
+        receipt_data = data.get("verification_receipt")
+        receipt = VerificationReceipt.from_dict(receipt_data) if receipt_data else None
+
         return cls(
             task_id=str(data.get("task_id", "")),
             parent_id=data.get("parent_id"),
@@ -123,7 +162,10 @@ class TaskFrame:
             assigned_agent=str(data.get("assigned_agent", "backend_agent")),
             status=status,
             artifacts=list(data.get("artifacts", [])),
+            allowed_files=list(data.get("allowed_files", [])),
+            max_lines_changed=int(data.get("max_lines_changed", 200)),
             budget=budget,
+            verification_receipt=receipt,
             metadata=dict(data.get("metadata", {})),
             created_at=float(data.get("created_at", time.time())),
             updated_at=float(data.get("updated_at", time.time())),
@@ -159,7 +201,6 @@ class StructuredOutput:
         try:
             action = AgentAction(raw_action)
         except ValueError:
-            # Fallback mappings for robust parsing
             if "pop" in raw_action:
                 action = AgentAction.POP_TASK
             elif "push" in raw_action:
@@ -173,10 +214,12 @@ class StructuredOutput:
             else:
                 action = AgentAction.COMPLETE
 
+        summary_text = str(data.get("summary", "")).strip()
+
         return cls(
             action=action,
             status=str(data.get("status", "completed")),
-            summary=str(data.get("summary", "")),
+            summary=summary_text,
             artifacts=list(data.get("artifacts", [])),
             subtasks=data.get("subtasks"),
             review_feedback=data.get("review_feedback"),

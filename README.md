@@ -134,24 +134,30 @@ flowchart TD
 ### คำสั่งใช้งาน Harness CLI (`harness/cli.py`)
 
 ```bash
-# เริ่มต้น Task หลักลงบน stack.json
-python3 -m harness.cli init --task-id ROOT-001 --title "Build JWT Auth Service" --agent pm_agent
+# เริ่มต้น Task หลักลงบน stack.json พร้อมเปิด Strict Mode และระบุไฟล์ที่อนุญาต
+python3 -m harness.cli --strict-level strict init --task-id ROOT-001 --title "Build JWT Auth Service" --agent pm_agent --allowed-files docs/PRD.md
 
-# ตรวจสอบสถานะและงานบน Top of Stack
+# ตรวจสอบสถานะ, Allowed Files, และงานบน Top of Stack
 python3 -m harness.cli status
 
-# สร้าง Clean Prompt on Demand สำหรับ Agent ที่ต้องทำงานในปัจจุบัน
+# สร้าง Clean Prompt on Demand พร้อมกฎเหล็ก Strict Banner
 python3 -m harness.cli build-prompt
 
-# ส่ง Structured Output เพื่อขับเคลื่อน State Machine ไปข้างหน้า
+# ส่ง Structured Output (Harness บังคับตรวจขอบเขตไฟล์, ตัดน้ำ, และตรวจ Verification Receipt)
 python3 -m harness.cli transition --input '{"action": "pop_task", "status": "completed", "summary": "Done"}'
 
 # ตรวจสอบ Artifacts ในเครื่องแบบ Deterministic (Zero-Token Verification)
 python3 -m harness.cli verify
 
-# ดูข้อมูล Stack ทั้งหมดและ History
+# ดูข้อมูล Stack ทั้งหมด, History, และ Verification Receipts
 python3 -m harness.cli inspect-stack
 ```
+
+### 🚨 กฎเหล็ก 4 ข้อใน Strict / Opinionated Mode
+1. **Hyper-Disciplined Stack Hygiene**: ห้ามแตะไฟล์นอก `allowed_files` หากตรวจพบผ่าน `git status` Harness จะตีกลับทันที
+2. **Atomic Decomposition**: ควบคุม Blast Radius (ไม่เกิน 200 บรรทัด) บังคับแตกเป็น Subtasks ย่อย
+3. **Mandatory Verification before Pop**: ห้าม Pop งานออกหากไม่มีหลักฐานเชิงประจักษ์ (Exit Code 0) และจะบันทึก `VerificationReceipt` ลงในประวัติเสมอ
+4. **Zero Fluff & Extreme Brevity**: ตัดคำทักทาย/ขอโทษอัตโนมัติ และจำกัดความยาวสรุปไม่เกิน 250 ตัวอักษร เพื่อรักษา Context Window
 
 ---
 

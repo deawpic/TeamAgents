@@ -99,21 +99,45 @@ The persistent state is maintained in `stack.json` using atomic temporary file s
 ## ⚡ CLI Usage Guide
 
 ```bash
-# 1. Initialize a new root task
-python3 -m harness.cli init --task-id ROOT-001 --title "Implement Payment API" --agent pm_agent
+# 1. Initialize a new root task with Strict Mode and file boundary
+python3 -m harness.cli --strict-level strict init --task-id ROOT-001 --title "Implement Payment API" --agent pm_agent --allowed-files docs/PRD.md
 
-# 2. Check current active state and Top of Stack
+# 2. Check current active state, allowed files, and Top of Stack
 python3 -m harness.cli status
 
-# 3. Build Prompt on Demand for current active agent
+# 3. Build Prompt on Demand (injects Strict Banner and constraints)
 python3 -m harness.cli build-prompt
 
-# 4. Advance state machine with agent's structured output
+# 4. Advance state machine with agent's structured output (enforces boundaries & brevity)
 python3 -m harness.cli transition --input '{"action": "pop_task", "status": "completed", "summary": "Done"}'
 
 # 5. Verify current artifacts locally (zero tokens)
 python3 -m harness.cli verify
 
-# 6. Inspect full task stack and history
+# 6. Inspect full task stack, history, and verification receipts
 python3 -m harness.cli inspect-stack
 ```
+
+---
+
+## 🚨 Strict / Opinionated Mode (The 4 Iron Rules)
+
+When `--strict-level strict` (default) or `hardcore` is enabled, the harness mechanically enforces four rules:
+
+### 1. 🛡️ Hyper-Disciplined Stack Hygiene
+- **Rule**: Agents are strictly forbidden from modifying or creating files outside `allowed_files` on the active task frame.
+- **Enforcement**: Harness inspects `git status --porcelain`. Any touched file outside `allowed_files` triggers an immediate transition rejection without invoking downstream agents.
+- **Escape Hatch**: If a prerequisite file needs modification, the agent must use `action: push_task` to declare a subtask with its own dedicated `allowed_files`.
+
+### 2. ⚛️ Atomic Decomposition
+- **Rule**: Complex features must be broken down into atomic steps (interfaces -> schemas -> implementations).
+- **Enforcement**: Harness checks blast radius via `git diff --numstat`. Modifications exceeding the line threshold (default: 200 lines) are blocked in hardcore mode or flagged for subtask decomposition.
+
+### 3. 🧾 Mandatory Verification before Pop
+- **Rule**: No task can be popped from the stack on assumptions or self-reports.
+- **Enforcement**: `pop_task` requires deterministic ground truth verification passing with exit code `0`. A permanent `VerificationReceipt` (timestamp, exit code, files checked, SHA hash) is generated and archived in `stack.json`.
+
+### 4. ✂️ Zero Fluff & Extreme Brevity
+- **Rule**: Conversational pleasantries, apologies, and theoretical essays are banned to preserve the context window.
+- **Enforcement**: `OutputSanitizer` automatically trims polite filler patterns and enforces a hard cap of 250 characters on `summary` and `review_feedback`.
+

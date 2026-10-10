@@ -1,6 +1,6 @@
 """
 Task Call-Stack Engine.
-Manages the persistent hierarchical call-stack in stack.json with atomic file operations.
+Manages the persistent hierarchical call-stack in stack.json with atomic file operations and Strict Mode tracking.
 """
 
 from __future__ import annotations
@@ -11,16 +11,22 @@ import time
 from typing import Any, Dict, List, Optional
 import uuid
 
-from harness.schemas import TaskFrame, TaskStatus, SystemState
+from harness.schemas import TaskFrame, TaskStatus, SystemState, StrictLevel, VerificationReceipt
 
 
 class TaskStackManager:
     """Manages the task stack backed by stack.json."""
 
-    def __init__(self, file_path: str = "stack.json", session_id: Optional[str] = None):
+    def __init__(
+        self,
+        file_path: str = "stack.json",
+        session_id: Optional[str] = None,
+        strict_level: StrictLevel = StrictLevel.STRICT,
+    ):
         self.file_path = Path(file_path).resolve()
         self.session_id = session_id or f"sess-{uuid.uuid4().hex[:8]}"
         self.current_state = SystemState.IDLE
+        self.strict_level = strict_level
         self.stack: List[TaskFrame] = []
         self.history: List[Dict[str, Any]] = []
         self.metadata: Dict[str, Any] = {}
@@ -45,20 +51,28 @@ class TaskStackManager:
         self.updated_at = time.time()
         self.save()
 
-    def pop(self, completion_summary: str = "") -> Optional[TaskFrame]:
-        """Pops the top task from the stack and moves it to history."""
+    def pop(
+        self,
+        completion_summary: str = "",
+        verification_receipt: Optional[VerificationReceipt] = None,
+    ) -> Optional[TaskFrame]:
+        """Pops the top task from the stack, attaches verification receipt, and moves it to history."""
         if not self.stack:
             return None
 
         popped = self.stack.pop()
         popped.status = TaskStatus.COMPLETED
         popped.updated_at = time.time()
+        if verification_receipt:
+            popped.verification_receipt = verification_receipt
 
         history_record = popped.to_dict()
         history_record["completed_at"] = time.time()
         history_record["completion_summary"] = completion_summary
-        self.history.append(history_record)
+        if verification_receipt:
+            history_record["verification_receipt"] = verification_receipt.to_dict()
 
+        self.history.append(history_record)
         self.updated_at = time.time()
         self.save()
         return popped
@@ -67,6 +81,7 @@ class TaskStackManager:
         self,
         status: Optional[TaskStatus] = None,
         artifacts: Optional[List[str]] = None,
+        allowed_files: Optional[List[str]] = None,
         assigned_agent: Optional[str] = None,
         tokens_used: int = 0,
         increment_retry: bool = False,
@@ -79,12 +94,17 @@ class TaskStackManager:
         if status is not None:
             top.status = status
         if artifacts is not None:
-            # Merge unique artifacts
             existing = set(top.artifacts)
             for art in artifacts:
                 if art not in existing:
                     top.artifacts.append(art)
                     existing.add(art)
+        if allowed_files is not None:
+            existing_allowed = set(top.allowed_files)
+            for af in allowed_files:
+                if af not in existing_allowed:
+                    top.allowed_files.append(af)
+                    existing_allowed.add(af)
         if assigned_agent is not None:
             top.assigned_agent = assigned_agent
         if tokens_used > 0:
@@ -102,10 +122,16 @@ class TaskStackManager:
         self.updated_at = time.time()
         self.save()
 
+    def set_strict_level(self, level: StrictLevel) -> None:
+        self.strict_level = level
+        self.updated_at = time.time()
+        self.save()
+
     def to_dict(self) -> Dict[str, Any]:
         return {
             "session_id": self.session_id,
             "current_state": self.current_state.value if isinstance(self.current_state, SystemState) else str(self.current_state),
+            "strict_level": self.strict_level.value if isinstance(self.strict_level, StrictLevel) else str(self.strict_level),
             "stack_depth": len(self.stack),
             "stack": [task.to_dict() for task in self.stack],
             "history": self.history,
@@ -123,7 +149,6 @@ class TaskStackManager:
         with open(tmp_path, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2, ensure_ascii=False)
 
-        # Atomic replace
         os.replace(tmp_path, self.file_path)
 
     def load(self) -> None:
@@ -140,6 +165,12 @@ class TaskStackManager:
             self.current_state = SystemState(raw_state)
         except ValueError:
             self.current_state = SystemState.IDLE
+
+        raw_strict = data.get("strict_level", StrictLevel.STRICT.value)
+        try:
+            self.strict_level = StrictLevel(raw_strict)
+        except ValueError:
+            self.strict_level = StrictLevel.STRICT
 
         self.metadata = data.get("metadata", {})
         self.created_at = data.get("created_at", time.time())

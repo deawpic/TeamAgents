@@ -1,7 +1,6 @@
 """
-Deterministic Ground-Truth Verifier (Pre-Handoff Fast Gate).
-Performs lightweight syntax/type/file checks locally before allowing state transitions.
-Ensures zero token waste on Reviewer if code is broken.
+Deterministic Ground-Truth Verifier (Pre-Handoff Fast Gate & Strict Boundary Enforcer).
+Performs lightweight syntax/type/file checks, boundary isolation, and blast radius auditing.
 """
 
 from __future__ import annotations
@@ -11,7 +10,17 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-from typing import List, Tuple
+import time
+from typing import List, Optional, Tuple
+
+from harness.schemas import VerificationReceipt
+
+
+IGNORE_BOUNDARY_FILES = {
+    "stack.json",
+    ".gitignore",
+    ".tmp",
+}
 
 
 @dataclass
@@ -20,6 +29,7 @@ class VerificationResult:
     errors: List[str] = field(default_factory=list)
     warnings: List[str] = field(default_factory=list)
     verified_files: List[str] = field(default_factory=list)
+    receipt: Optional[VerificationReceipt] = None
 
     def summary(self) -> str:
         if self.passed:
@@ -33,11 +43,99 @@ class DeterministicVerifier:
     def __init__(self, workspace_root: str = "."):
         self.workspace_root = Path(workspace_root).resolve()
 
+    def check_file_boundaries(self, allowed_files: List[str]) -> Tuple[bool, List[str]]:
+        """
+        Hyper-Disciplined Stack Hygiene (Rule 1):
+        Inspects git status to ensure no files outside allowed_files were created or modified.
+        """
+        if not allowed_files:
+            # If no allowed_files specified, boundary check is bypassed
+            return True, []
+
+        allowed_normalized = set()
+        for f in allowed_files:
+            p = Path(f)
+            if p.is_absolute():
+                try:
+                    allowed_normalized.add(str(p.relative_to(self.workspace_root)))
+                except ValueError:
+                    allowed_normalized.add(str(p))
+            else:
+                allowed_normalized.add(str(p))
+
+        cmd = ["git", "status", "--porcelain"]
+        try:
+            res = subprocess.run(cmd, cwd=self.workspace_root, capture_output=True, text=True, check=False)
+            lines = res.stdout.strip().splitlines()
+        except Exception:
+            return True, []
+
+        unauthorized_files: List[str] = []
+        for line in lines:
+            if not line or len(line) < 4:
+                continue
+            # status code is first 2 chars, then space, then filename
+            file_entry = line[2:].strip()
+            # Handle renames: old -> new
+            if " -> " in file_entry:
+                file_entry = file_entry.split(" -> ")[-1].strip()
+
+            # Ignore internal harness and temporary files
+            entry_name = Path(file_entry).name
+            if entry_name in IGNORE_BOUNDARY_FILES or file_entry.endswith(".tmp"):
+                continue
+
+            if file_entry not in allowed_normalized:
+                unauthorized_files.append(file_entry)
+
+        if unauthorized_files:
+            return False, unauthorized_files
+        return True, []
+
+    def check_blast_radius(self, max_lines: int = 200, max_files: int = 4) -> Tuple[bool, str]:
+        """
+        Atomic Decomposition (Rule 2):
+        Inspects git diff --numstat to ensure changes don't exceed atomic blast radius.
+        """
+        cmd = ["git", "diff", "--numstat"]
+        try:
+            res = subprocess.run(cmd, cwd=self.workspace_root, capture_output=True, text=True, check=False)
+            output = res.stdout.strip()
+            if not output:
+                # Also check staged changes
+                res_staged = subprocess.run(["git", "diff", "--cached", "--numstat"], cwd=self.workspace_root, capture_output=True, text=True, check=False)
+                output = res_staged.stdout.strip()
+        except Exception as e:
+            return True, ""
+
+        if not output:
+            return True, ""
+
+        total_lines = 0
+        total_files = 0
+        for line in output.splitlines():
+            parts = line.split("\t")
+            if len(parts) >= 3:
+                ins, dels, fname = parts[0], parts[1], parts[2]
+                if Path(fname).name in IGNORE_BOUNDARY_FILES:
+                    continue
+                try:
+                    total_lines += int(ins) + int(dels)
+                    total_files += 1
+                except ValueError:
+                    pass
+
+        if total_files > max_files:
+            return False, f"Modified {total_files} files (exceeds atomic limit of {max_files}). Push smaller subtasks."
+        if total_lines > max_lines:
+            return False, f"Modified {total_lines} lines (exceeds atomic limit of {max_lines}). Push smaller subtasks."
+
+        return True, ""
+
     def verify_artifacts(self, artifact_paths: List[str]) -> VerificationResult:
         """
-        Verifies that:
-        1. All declared artifact files physically exist.
-        2. Syntax is valid (py_compile for python, json parse for json).
+        Mandatory Verification before Pop (Rule 3):
+        Verifies physical existence and syntax of all declared artifacts.
         """
         result = VerificationResult(passed=True)
 
@@ -67,23 +165,31 @@ class DeterministicVerifier:
             ext = path.suffix.lower()
 
             if ext == ".py":
-                # Fast Python syntax compilation check
                 py_valid, py_err = self._verify_python_syntax(path)
                 if not py_valid:
                     result.passed = False
                     result.errors.append(f"Python syntax error in {path.name}: {py_err}")
 
             elif ext == ".json":
-                # JSON validation check
                 json_valid, json_err = self._verify_json_syntax(path)
                 if not json_valid:
                     result.passed = False
                     result.errors.append(f"Invalid JSON syntax in {path.name}: {json_err}")
 
+        if result.passed and result.verified_files:
+            result.receipt = VerificationReceipt(
+                timestamp=time.time(),
+                gate_type="LIGHTWEIGHT_STATIC",
+                verified_files=result.verified_files,
+                exit_code=0,
+                status="PASSED",
+                details=f"Verified {len(result.verified_files)} artifact(s) successfully.",
+            )
+
         return result
 
     def _verify_python_syntax(self, file_path: Path) -> Tuple[bool, str]:
-        """Runs py_compile in a sub-process to check syntax without executing code."""
+        """Runs py_compile in a subprocess to check syntax without executing code."""
         cmd = [sys.executable, "-m", "py_compile", str(file_path)]
         res = subprocess.run(cmd, capture_output=True, text=True)
         if res.returncode == 0:

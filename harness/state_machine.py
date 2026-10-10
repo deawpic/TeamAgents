@@ -1,6 +1,7 @@
 """
-Deterministic State Machine (Harness Control Plane).
-Decides state transitions, validates gates, manages the call-stack, and routes agents deterministically.
+Deterministic State Machine (Harness Control Plane) with Strict Mode Enforcer.
+Decides state transitions, validates gates, enforces stack hygiene boundaries, blast radius,
+and mandatory verification receipts.
 """
 
 from __future__ import annotations
@@ -14,6 +15,8 @@ from harness.schemas import (
     TaskStatus,
     StructuredOutput,
     TaskBudget,
+    StrictLevel,
+    VerificationReceipt,
 )
 from harness.task_stack import TaskStackManager
 from harness.verifier import DeterministicVerifier, VerificationResult
@@ -29,10 +32,11 @@ class TransitionResult:
     message: str
     rejection_feedback: Optional[str] = None
     verification_result: Optional[VerificationResult] = None
+    verification_receipt: Optional[VerificationReceipt] = None
 
 
 class DeterministicStateMachine:
-    """The central deterministic orchestrator."""
+    """The central deterministic orchestrator enforcing Strict Mode."""
 
     def __init__(self, stack_manager: TaskStackManager, workspace_root: str = "."):
         self.stack = stack_manager
@@ -43,11 +47,19 @@ class DeterministicStateMachine:
     def current_state(self) -> SystemState:
         return self.stack.current_state
 
+    @property
+    def strict_level(self) -> StrictLevel:
+        return self.stack.strict_level
+
     def step_with_raw_output(self, raw_output: str) -> TransitionResult:
-        """Parses raw agent output, sanitizes, and executes transition."""
-        structured_out, error = OutputSanitizer.parse_structured_output(raw_output)
+        """Parses raw agent output, sanitizes brevity, and executes transition."""
+        enforce_brevity = self.strict_level in (StrictLevel.STRICT, StrictLevel.HARDCORE)
+        structured_out, error = OutputSanitizer.parse_structured_output(
+            raw_output,
+            enforce_brevity=enforce_brevity,
+            max_summary_chars=250,
+        )
         if error or not structured_out:
-            # Rejection due to malformed output
             top = self.stack.peek()
             curr_state = self.current_state
             if top:
@@ -86,6 +98,51 @@ class DeterministicStateMachine:
             top.budget.add_tokens(tokens)
 
         # -------------------------------------------------------------------
+        # Rule 1: Hyper-Disciplined Stack Hygiene (File Boundary Check)
+        # -------------------------------------------------------------------
+        if top and action in (AgentAction.REQUEST_REVIEW, AgentAction.COMPLETE, AgentAction.POP_TASK):
+            if top.allowed_files and self.strict_level in (StrictLevel.STRICT, StrictLevel.HARDCORE):
+                is_clean, unauth_files = self.verifier.check_file_boundaries(top.allowed_files)
+                if not is_clean:
+                    top.budget.record_retry()
+                    self.stack.save()
+                    err_msg = (
+                        f"Hyper-Disciplined Stack Hygiene Violation: Unauthorized file(s) touched: "
+                        f"{', '.join(unauth_files)}. You may only touch files declared in 'allowed_files': "
+                        f"{', '.join(top.allowed_files)}. Push a subtask if prerequisite files need changes."
+                    )
+                    return TransitionResult(
+                        success=False,
+                        previous_state=prev_state,
+                        new_state=prev_state,
+                        next_agent=top.assigned_agent,
+                        message="Boundary check failed.",
+                        rejection_feedback=err_msg,
+                    )
+
+        # -------------------------------------------------------------------
+        # Rule 2: Atomic Decomposition (Blast Radius Check)
+        # -------------------------------------------------------------------
+        if top and action in (AgentAction.REQUEST_REVIEW, AgentAction.COMPLETE):
+            if self.strict_level in (StrictLevel.STRICT, StrictLevel.HARDCORE):
+                within_radius, blast_reason = self.verifier.check_blast_radius(
+                    max_lines=top.max_lines_changed,
+                    max_files=4,
+                )
+                if not within_radius:
+                    if self.strict_level == StrictLevel.HARDCORE:
+                        top.budget.record_retry()
+                        self.stack.save()
+                        return TransitionResult(
+                            success=False,
+                            previous_state=prev_state,
+                            new_state=prev_state,
+                            next_agent=top.assigned_agent,
+                            message="Atomic Decomposition blast radius exceeded.",
+                            rejection_feedback=f"Atomic Decomposition Violation: {blast_reason}",
+                        )
+
+        # -------------------------------------------------------------------
         # 1. Action: PUSH_TASK (Decompose task into subtasks)
         # -------------------------------------------------------------------
         if action == AgentAction.PUSH_TASK:
@@ -99,11 +156,11 @@ class DeterministicStateMachine:
                     rejection_feedback="Please provide at least one subtask in 'subtasks'.",
                 )
 
-            # Push subtasks in reverse so first subtask ends up on top
             parent_id = top.task_id if top else None
             pushed_tasks: List[TaskFrame] = []
             for sub_data in reversed(output.subtasks):
                 task_id = str(sub_data.get("task_id", f"SUB-{len(self.stack.stack) + 1}"))
+                allowed = sub_data.get("allowed_files", [])
                 sub_frame = TaskFrame(
                     task_id=task_id,
                     parent_id=parent_id,
@@ -111,6 +168,8 @@ class DeterministicStateMachine:
                     description=str(sub_data.get("description", "")),
                     assigned_agent=str(sub_data.get("assigned_agent", "backend_agent")),
                     status=TaskStatus.PENDING,
+                    allowed_files=list(allowed) if isinstance(allowed, list) else [],
+                    max_lines_changed=int(sub_data.get("max_lines_changed", 200)),
                 )
                 self.stack.push(sub_frame)
                 pushed_tasks.append(sub_frame)
@@ -142,10 +201,8 @@ class DeterministicStateMachine:
             ver_res = self.verifier.verify_artifacts(top.artifacts)
 
             if not ver_res.passed:
-                # REJECT: Syntax or File missing. Do NOT call reviewer.
                 top.budget.record_retry()
                 if top.budget.is_exhausted():
-                    # Circuit Breaker tripped
                     self.stack.set_system_state(SystemState.ESCALATED)
                     return TransitionResult(
                         success=False,
@@ -181,6 +238,7 @@ class DeterministicStateMachine:
                 next_agent=next_agent,
                 message="Pre-handoff verification passed. Handed off to Reviewer.",
                 verification_result=ver_res,
+                verification_receipt=ver_res.receipt,
             )
 
         # -------------------------------------------------------------------
@@ -202,7 +260,6 @@ class DeterministicStateMachine:
                         rejection_feedback=output.review_feedback or "Max review iterations exceeded.",
                     )
 
-                # Return to original implementer
                 self.stack.update_top(status=TaskStatus.IN_PROGRESS)
                 new_state = SystemState.CODING
                 next_agent = top.assigned_agent
@@ -218,7 +275,6 @@ class DeterministicStateMachine:
                 )
 
             elif output.status in ("approved", "completed"):
-                # Review Approved -> Transition to QA Gate or POP
                 new_state = SystemState.QA_VERIFICATION
                 next_agent = "qa_agent"
                 self.stack.update_top(status=TaskStatus.VERIFYING)
@@ -233,10 +289,33 @@ class DeterministicStateMachine:
                 )
 
         # -------------------------------------------------------------------
-        # 4. Action: POP_TASK (Completed and Verified)
+        # 4. Action: POP_TASK (Rule 3: Mandatory Verification before Pop)
         # -------------------------------------------------------------------
         elif action == AgentAction.POP_TASK:
-            popped = self.stack.pop(completion_summary=output.summary)
+            assert top is not None
+
+            # Enforce Rule 3: Verification must pass before pop
+            ver_res: Optional[VerificationResult] = None
+            if top.artifacts:
+                ver_res = self.verifier.verify_artifacts(top.artifacts)
+                if not ver_res.passed:
+                    top.budget.record_retry()
+                    self.stack.save()
+                    return TransitionResult(
+                        success=False,
+                        previous_state=prev_state,
+                        new_state=prev_state,
+                        next_agent=top.assigned_agent,
+                        message="Mandatory Verification before Pop failed.",
+                        rejection_feedback=f"Cannot pop task: {ver_res.summary()}",
+                        verification_result=ver_res,
+                    )
+
+            receipt = ver_res.receipt if ver_res else VerificationReceipt(
+                details=f"Task {top.task_id} completed without file artifacts."
+            )
+
+            popped = self.stack.pop(completion_summary=output.summary, verification_receipt=receipt)
             if self.stack.is_empty():
                 new_state = SystemState.COMPLETED
                 self.stack.set_system_state(new_state)
@@ -246,6 +325,7 @@ class DeterministicStateMachine:
                     new_state=new_state,
                     next_agent=None,
                     message=f"Task {popped.task_id if popped else ''} popped. All tasks completed!",
+                    verification_receipt=receipt,
                 )
             else:
                 new_top = self.stack.peek()
@@ -257,7 +337,8 @@ class DeterministicStateMachine:
                     previous_state=prev_state,
                     new_state=new_state,
                     next_agent=next_agent,
-                    message=f"Task {popped.task_id if popped else ''} popped. Resuming parent task {new_top.task_id if new_top else ''}.",
+                    message=f"Task {popped.task_id if popped else ''} verified and popped. Resuming {new_top.task_id if new_top else ''}.",
+                    verification_receipt=receipt,
                 )
 
         # -------------------------------------------------------------------
@@ -277,7 +358,6 @@ class DeterministicStateMachine:
                 rejection_feedback=output.summary,
             )
 
-        # Default fallback
         return TransitionResult(
             success=False,
             previous_state=prev_state,
