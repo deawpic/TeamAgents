@@ -9,6 +9,8 @@
 ## 📌 จุดเด่น (Key Features)
 
 - **Role-Based Architecture:** แยกหน้าที่และบทบาทของทีมพัฒนาซอฟต์แวร์อย่างชัดเจนตามมาตรฐาน SDLC (PM, Architect, Backend, Frontend, QA)
+- **⚙️ Deterministic State Machine:** แยก Control Plane ออกจาก Data Plane ควบคุม Flow การส่งงานและบันทึก Task Call-Stack ลง `stack.json` อย่างแม่นยำ ไม่พึ่งพาการสุ่มเลือก Agent จาก LLM
+- **⚡ Prompt on Demand Builder:** ประกอบ Prompt แบบ Just-In-Time (JIT) โดยดึงเฉพาะ Persona + Top of Stack + Unified Git Diff ไม่สะสมประวัติแชท ช่วยประหยัด Token และแก้ปัญหา Lost-in-the-Middle
 - **⚡ Strict Token Optimization & Test Control:** นโยบายประหยัด Token ขั้นเด็ดขาด (Zero-Test Policy by Default) โฟกัสการสร้างโค้ดและสัญญา (Contract) 100% ป้องกันการสร้างและรันชุดทดสอบโดยไม่จำเป็น
 - **🛡️ Built-in Anti-Hallucination Protocols:** กฎเหล็กความจริงเชิงประจักษ์ (Ground Truth) ป้องกันการสร้างโค้ดหลอน อ้างอิงไฟล์ปลอม หรือสร้าง Dependency ที่ไม่มีอยู่จริง
 - **🔬 Lightweight Verification Alternative:** ใช้ Fast Static Analysis (`tsc --noEmit`, `mypy --quick`, `ruff check`) เป็นเกณฑ์ตัดสินความถูกต้องพื้นฐานแทนการรัน Test Runner ที่กิน Token มหาศาล
@@ -100,12 +102,73 @@ flowchart TD
     TestGate -- "✅ Pass (Exit Code 0)" --> Done
 ```
 
+
+---
+
+## ⚙️ สถาปัตยกรรม Deterministic State Machine และ Prompt on Demand
+
+ระบบใช้สถาปัตยกรรมแยกส่วนระหว่าง **Control Plane (การควบคุมแบบแน่นอน)** และ **Data Plane (การประมวลผลด้วย LLM)**:
+
+```text
+[Sub-Agent A: Coder]
+       │
+       ▼ (1. ส่ง Structured Output เช่น pop_task พร้อม Artifacts)
+┌────────────────────────────────────────────────────────┐
+│            Deterministic State Machine (Harness)        │
+│  - บันทึกสถานะลง stack.json                            │
+│  - ตรวจ Transition: "งานย่อยเสร็จแล้ว -> ส่งต่อให้ใคร"  │
+│  - ตัดสินใจว่า Agent ตัวถัดไปคือใคร (Deterministic)    │
+└────────────────────────────────────────────────────────┘
+       │
+       ▼ (2. ดึงเฉพาะ Top of Stack + ผลงานที่เกี่ยวข้อง / Git Diff)
+┌────────────────────────────────────────────────────────┐
+│               Prompt on Demand Builder                 │
+│  - โหลด Template ประจำตัว Agent B จาก .agents/skills/  │
+│  - ทำการ Inject Context ล่าสุดเข้าไปแบบ Just-In-Time    │
+└────────────────────────────────────────────────────────┘
+       │
+       ▼ (3. ส่ง Prompt ที่ประกอบเสร็จแล้ว)
+[Sub-Agent B: Reviewer] (ประมวลผลคำตอบแบบ Probabilistic)
+```
+
+### คำสั่งใช้งาน Harness CLI (`harness/cli.py`)
+
+```bash
+# เริ่มต้น Task หลักลงบน stack.json
+python3 -m harness.cli init --task-id ROOT-001 --title "Build JWT Auth Service" --agent pm_agent
+
+# ตรวจสอบสถานะและงานบน Top of Stack
+python3 -m harness.cli status
+
+# สร้าง Clean Prompt on Demand สำหรับ Agent ที่ต้องทำงานในปัจจุบัน
+python3 -m harness.cli build-prompt
+
+# ส่ง Structured Output เพื่อขับเคลื่อน State Machine ไปข้างหน้า
+python3 -m harness.cli transition --input '{"action": "pop_task", "status": "completed", "summary": "Done"}'
+
+# ตรวจสอบ Artifacts ในเครื่องแบบ Deterministic (Zero-Token Verification)
+python3 -m harness.cli verify
+
+# ดูข้อมูล Stack ทั้งหมดและ History
+python3 -m harness.cli inspect-stack
+```
+
 ---
 
 ## 📁 โครงสร้างโปรเจกต์ (Directory Structure)
 
+- `harness/` : โมดูล Deterministic State Machine และ Prompt on Demand Engine
+  - `harness/state_machine.py` : เครื่องยนต์ควบคุม State Transitions และ Handoff Rules
+  - `harness/task_stack.py` : จัดการไฟล์ `stack.json` ด้วย Atomic Write Operations
+  - `harness/prompt_builder.py` : ตัวประกอบ Prompt on Demand แบบ JIT Context
+  - `harness/verifier.py` : เครื่องมือตรวจ Ground Truth และไฟล์จริง (Fast Gate)
+  - `harness/sanitizer.py` : ตัวถอดรหัสและซ่อมแซม JSON ในเครื่อง (Zero Token Repair)
+  - `harness/git_diff.py` : ตัวดึง Unified Diff เพื่อลดการส่งไฟล์เต็ม
+  - `harness/schemas.py` : Schemas และ Contracts สำหรับ Structured Output
+  - `harness/cli.py` : เครื่องมือ CLI สำหรับรันและควบคุม Harness
 - `AGENTS.md` : ข้อกำหนดการกำกับดูแลเอเจนต์ (Governance), กฎเหล็ก Anti-Hallucination และ Strict Token Optimization
 - `docs/` : เอกสารข้อกำหนดและนโยบาย
+  - `docs/architecture/deterministic-harness.md` : สเปกสถาปัตยกรรม State Machine ฉบับเต็ม
   - `docs/policies/unittest-policy.md` : นโยบายควบคุม Unit Test และการประหยัด Token ฉบับสมบูรณ์
 - `.agents/` : โครงสร้างความสามารถและทักษะของ Agent ตามมาตรฐาน Antigravity
   - `.agents/skills/anti-hallucination-guardian/SKILL.md` : ระบบตรวจสอบความจริงเชิงประจักษ์และการควบคุม Token

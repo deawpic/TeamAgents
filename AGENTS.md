@@ -45,6 +45,10 @@ All agents operating in this repository MUST strictly abide by the following non
      - For baseline correctness without token bloat, prefer static type checkers and linters over unit tests (`tsc --noEmit`, `mypy --quick`, `ruff check`).
      - Stop once static analysis passes with exit code `0`.
 
+6. **⚙️ Deterministic State Machine & Structured Output Protocol**:
+   - All collaborating agents operating under the harness MUST emit Structured Output adhering to the contract defined in [`harness/schemas.py`](file:///home/deaw/Projects/TeamAgents/harness/schemas.py).
+   - Task stack transitions, handoffs, and circuit breaking are managed deterministically by the harness engine via `stack.json`. Agents do not guess or decide the next agent; the harness controls the execution pipeline.
+
 ---
 
 ## 👥 Team Directory & Role Configurations
