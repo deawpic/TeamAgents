@@ -79,6 +79,7 @@ class OutputSanitizer:
         raw_text: str,
         enforce_brevity: bool = True,
         max_summary_chars: int = 250,
+        max_feedback_chars: int = 1000,
     ) -> Tuple[Optional[StructuredOutput], Optional[str]]:
         """
         Parses raw text into StructuredOutput with optional zero-fluff brevity trimming.
@@ -115,6 +116,6 @@ class OutputSanitizer:
         if enforce_brevity:
             output.summary = cls.trim_conversational_fluff(output.summary, max_chars=max_summary_chars)
             if output.review_feedback:
-                output.review_feedback = cls.trim_conversational_fluff(output.review_feedback, max_chars=max_summary_chars)
+                output.review_feedback = cls.trim_conversational_fluff(output.review_feedback, max_chars=max_feedback_chars)
 
         return output, None

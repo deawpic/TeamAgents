@@ -94,7 +94,7 @@ def main() -> None:
         )
         stack_mgr.set_strict_level(strict_lvl)
         stack_mgr.push(root_task)
-        initial_state = SystemState.PLANNING if args.agent == "pm_agent" else SystemState.CODING
+        initial_state = fsm.state_for_agent(args.agent)
         stack_mgr.set_system_state(initial_state)
         print(f"✅ Initialized task stack with root task '{args.task_id}'.")
         print(f"Current State:  {initial_state.value}")

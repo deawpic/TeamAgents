@@ -51,6 +51,31 @@ class DeterministicStateMachine:
     def strict_level(self) -> StrictLevel:
         return self.stack.strict_level
 
+    @staticmethod
+    def state_for_agent(agent: Optional[str]) -> SystemState:
+        """Maps an agent identifier to its canonical SystemState."""
+        if agent == "pm_agent":
+            return SystemState.PLANNING
+        if agent == "architect_agent":
+            return SystemState.ARCHITECTURE
+        if agent == "reviewer_agent":
+            return SystemState.REVIEWING
+        if agent == "qa_agent":
+            return SystemState.QA_VERIFICATION
+        return SystemState.CODING
+
+    def _collect_exempt_files(self, active_task_id: str) -> List[str]:
+        """Collects authorized/verified files from other tasks in the stack and history."""
+        exempt: List[str] = []
+        for frame in self.stack.stack:
+            if frame.task_id != active_task_id:
+                exempt.extend(frame.allowed_files)
+                exempt.extend(frame.artifacts)
+        for hist in self.stack.history:
+            exempt.extend(hist.get("allowed_files", []))
+            exempt.extend(hist.get("artifacts", []))
+        return exempt
+
     def step_with_raw_output(self, raw_output: str) -> TransitionResult:
         """Parses raw agent output, sanitizes brevity, and executes transition."""
         enforce_brevity = self.strict_level in (StrictLevel.STRICT, StrictLevel.HARDCORE)
@@ -58,6 +83,7 @@ class DeterministicStateMachine:
             raw_output,
             enforce_brevity=enforce_brevity,
             max_summary_chars=250,
+            max_feedback_chars=1000,
         )
         if error or not structured_out:
             top = self.stack.peek()
@@ -100,9 +126,18 @@ class DeterministicStateMachine:
         # -------------------------------------------------------------------
         # Rule 1: Hyper-Disciplined Stack Hygiene (File Boundary Check)
         # -------------------------------------------------------------------
-        if top and action in (AgentAction.REQUEST_REVIEW, AgentAction.COMPLETE, AgentAction.POP_TASK):
+        if top and action in (
+            AgentAction.PUSH_TASK,
+            AgentAction.REQUEST_REVIEW,
+            AgentAction.COMPLETE,
+            AgentAction.POP_TASK,
+        ):
             if top.allowed_files and self.strict_level in (StrictLevel.STRICT, StrictLevel.HARDCORE):
-                is_clean, unauth_files = self.verifier.check_file_boundaries(top.allowed_files)
+                exempt_files = self._collect_exempt_files(top.task_id)
+                is_clean, unauth_files = self.verifier.check_file_boundaries(
+                    top.allowed_files,
+                    exempt_files=exempt_files,
+                )
                 if not is_clean:
                     top.budget.record_retry()
                     self.stack.save()
@@ -124,10 +159,13 @@ class DeterministicStateMachine:
         # Rule 2: Atomic Decomposition (Blast Radius Check)
         # -------------------------------------------------------------------
         if top and action in (AgentAction.REQUEST_REVIEW, AgentAction.COMPLETE):
-            if self.strict_level in (StrictLevel.STRICT, StrictLevel.HARDCORE):
+            is_design_agent = top.assigned_agent in ("pm_agent", "architect_agent")
+            if not is_design_agent and self.strict_level in (StrictLevel.STRICT, StrictLevel.HARDCORE):
+                target_scope = top.allowed_files or top.artifacts or None
                 within_radius, blast_reason = self.verifier.check_blast_radius(
                     max_lines=top.max_lines_changed,
                     max_files=4,
+                    target_files=target_scope,
                 )
                 if not within_radius:
                     if self.strict_level == StrictLevel.HARDCORE:
@@ -156,6 +194,22 @@ class DeterministicStateMachine:
                     rejection_feedback="Please provide at least one subtask in 'subtasks'.",
                 )
 
+            if top and output.artifacts:
+                self.stack.update_top(status=TaskStatus.IN_PROGRESS, artifacts=output.artifacts)
+                ver_res = self.verifier.verify_artifacts(top.artifacts)
+                if not ver_res.passed:
+                    top.budget.record_retry()
+                    self.stack.save()
+                    return TransitionResult(
+                        success=False,
+                        previous_state=prev_state,
+                        new_state=prev_state,
+                        next_agent=top.assigned_agent,
+                        message="Artifact verification failed before pushing subtasks.",
+                        rejection_feedback=ver_res.summary(),
+                        verification_result=ver_res,
+                    )
+
             parent_id = top.task_id if top else None
             pushed_tasks: List[TaskFrame] = []
             for sub_data in reversed(output.subtasks):
@@ -176,7 +230,7 @@ class DeterministicStateMachine:
 
             new_top = self.stack.peek()
             next_agent = new_top.assigned_agent if new_top else "backend_agent"
-            new_state = SystemState.CODING
+            new_state = self.state_for_agent(next_agent)
 
             self.stack.set_system_state(new_state)
             return TransitionResult(
@@ -214,11 +268,12 @@ class DeterministicStateMachine:
                         verification_result=ver_res,
                     )
 
-                self.stack.set_system_state(SystemState.CODING)
+                fallback_state = self.state_for_agent(top.assigned_agent)
+                self.stack.set_system_state(fallback_state)
                 return TransitionResult(
                     success=False,
                     previous_state=prev_state,
-                    new_state=SystemState.CODING,
+                    new_state=fallback_state,
                     next_agent=top.assigned_agent,
                     message="Pre-handoff verification failed. Handed back to implementer.",
                     rejection_feedback=ver_res.summary(),
@@ -261,8 +316,8 @@ class DeterministicStateMachine:
                     )
 
                 self.stack.update_top(status=TaskStatus.IN_PROGRESS)
-                new_state = SystemState.CODING
                 next_agent = top.assigned_agent
+                new_state = self.state_for_agent(next_agent)
                 self.stack.set_system_state(new_state)
 
                 return TransitionResult(
@@ -294,8 +349,11 @@ class DeterministicStateMachine:
         elif action == AgentAction.POP_TASK:
             assert top is not None
 
+            if output.artifacts:
+                self.stack.update_top(artifacts=output.artifacts)
+
             # Enforce Rule 3: Verification must pass before pop
-            ver_res: Optional[VerificationResult] = None
+            ver_res = None
             if top.artifacts:
                 ver_res = self.verifier.verify_artifacts(top.artifacts)
                 if not ver_res.passed:
@@ -329,8 +387,8 @@ class DeterministicStateMachine:
                 )
             else:
                 new_top = self.stack.peek()
-                new_state = SystemState.CODING
                 next_agent = new_top.assigned_agent if new_top else "backend_agent"
+                new_state = self.state_for_agent(next_agent)
                 self.stack.set_system_state(new_state)
                 return TransitionResult(
                     success=True,

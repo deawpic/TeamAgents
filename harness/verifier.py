@@ -43,27 +43,34 @@ class DeterministicVerifier:
     def __init__(self, workspace_root: str = "."):
         self.workspace_root = Path(workspace_root).resolve()
 
-    def check_file_boundaries(self, allowed_files: List[str]) -> Tuple[bool, List[str]]:
+    def _normalize_rel_path(self, raw_path: str) -> str:
+        p = Path(raw_path.strip().strip('"'))
+        if p.is_absolute():
+            try:
+                return str(p.relative_to(self.workspace_root))
+            except ValueError:
+                return str(p)
+        return str(p)
+
+    def check_file_boundaries(
+        self,
+        allowed_files: List[str],
+        exempt_files: Optional[List[str]] = None,
+    ) -> Tuple[bool, List[str]]:
         """
         Hyper-Disciplined Stack Hygiene (Rule 1):
-        Inspects git status to ensure no files outside allowed_files were created or modified.
+        Inspects git status to ensure no files outside allowed_files (or exempt prior task files)
+        were created or modified.
         """
         if not allowed_files:
             # If no allowed_files specified, boundary check is bypassed
             return True, []
 
-        allowed_normalized = set()
-        for f in allowed_files:
-            p = Path(f)
-            if p.is_absolute():
-                try:
-                    allowed_normalized.add(str(p.relative_to(self.workspace_root)))
-                except ValueError:
-                    allowed_normalized.add(str(p))
-            else:
-                allowed_normalized.add(str(p))
+        allowed_normalized = {self._normalize_rel_path(f) for f in allowed_files if f}
+        if exempt_files:
+            allowed_normalized.update(self._normalize_rel_path(f) for f in exempt_files if f)
 
-        cmd = ["git", "status", "--porcelain"]
+        cmd = ["git", "status", "--porcelain", "-uall"]
         try:
             res = subprocess.run(cmd, cwd=self.workspace_root, capture_output=True, text=True, check=False)
             lines = res.stdout.strip().splitlines()
@@ -79,6 +86,7 @@ class DeterministicVerifier:
             # Handle renames: old -> new
             if " -> " in file_entry:
                 file_entry = file_entry.split(" -> ")[-1].strip()
+            file_entry = self._normalize_rel_path(file_entry)
 
             # Ignore internal harness and temporary files
             entry_name = Path(file_entry).name
@@ -92,20 +100,37 @@ class DeterministicVerifier:
             return False, unauthorized_files
         return True, []
 
-    def check_blast_radius(self, max_lines: int = 200, max_files: int = 4) -> Tuple[bool, str]:
+    def check_blast_radius(
+        self,
+        max_lines: int = 200,
+        max_files: int = 4,
+        target_files: Optional[List[str]] = None,
+        exempt_extensions: Tuple[str, ...] = (".md",),
+    ) -> Tuple[bool, str]:
         """
         Atomic Decomposition (Rule 2):
-        Inspects git diff --numstat to ensure changes don't exceed atomic blast radius.
+        Inspects git diff --numstat to ensure code changes don't exceed atomic blast radius.
+        Design documents (.md) are exempt from the line-count cap so specs/ADRs are not truncated.
         """
+        rel_targets: List[str] = []
+        if target_files:
+            rel_targets = [self._normalize_rel_path(f) for f in target_files if f]
+
         cmd = ["git", "diff", "--numstat"]
+        if rel_targets:
+            cmd.extend(["--"] + rel_targets)
+
         try:
             res = subprocess.run(cmd, cwd=self.workspace_root, capture_output=True, text=True, check=False)
             output = res.stdout.strip()
             if not output:
                 # Also check staged changes
-                res_staged = subprocess.run(["git", "diff", "--cached", "--numstat"], cwd=self.workspace_root, capture_output=True, text=True, check=False)
+                staged_cmd = ["git", "diff", "--cached", "--numstat"]
+                if rel_targets:
+                    staged_cmd.extend(["--"] + rel_targets)
+                res_staged = subprocess.run(staged_cmd, cwd=self.workspace_root, capture_output=True, text=True, check=False)
                 output = res_staged.stdout.strip()
-        except Exception as e:
+        except Exception:
             return True, ""
 
         if not output:
@@ -117,7 +142,10 @@ class DeterministicVerifier:
             parts = line.split("\t")
             if len(parts) >= 3:
                 ins, dels, fname = parts[0], parts[1], parts[2]
-                if Path(fname).name in IGNORE_BOUNDARY_FILES:
+                path_obj = Path(fname)
+                if path_obj.name in IGNORE_BOUNDARY_FILES:
+                    continue
+                if exempt_extensions and path_obj.suffix.lower() in exempt_extensions:
                     continue
                 try:
                     total_lines += int(ins) + int(dels)
@@ -175,6 +203,11 @@ class DeterministicVerifier:
                 if not json_valid:
                     result.passed = False
                     result.errors.append(f"Invalid JSON syntax in {path.name}: {json_err}")
+
+            elif ext == ".md":
+                if path.stat().st_size == 0:
+                    result.passed = False
+                    result.errors.append(f"Markdown design artifact is empty (0 bytes): {path.name}")
 
         if result.passed and result.verified_files:
             result.receipt = VerificationReceipt(

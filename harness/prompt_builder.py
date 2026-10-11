@@ -38,7 +38,7 @@ You MUST respond with a single valid JSON object adhering to this schema:
     {
       "task_id": "SUBTASK-xxx",
       "title": "Subtask title",
-      "assigned_agent": "backend_agent | frontend_agent | qa_agent",
+      "assigned_agent": "pm_agent | architect_agent | backend_agent | frontend_agent | qa_agent",
       "description": "Details",
       "allowed_files": ["path/to/file.py"]
     }
@@ -50,7 +50,7 @@ You MUST respond with a single valid JSON object adhering to this schema:
 }
 ```
 * Note: 'subtasks' is only required when action is 'push_task'.
-* 'review_feedback' is required when status is 'changes_requested'.
+* 'review_feedback' is required when status is 'changes_requested' (max 1000 characters).
 """
 
 
@@ -105,12 +105,19 @@ class PromptOnDemandBuilder:
 
         # 2. Strict Mode Banner (Opinionated Mode)
         if strict_level in (StrictLevel.STRICT, StrictLevel.HARDCORE):
+            is_design_role = agent in ("pm_agent", "architect_agent")
+            rule_two = (
+                "2. **Design Completeness & Atomic Decomposition**: Write complete, fully specified Markdown design documents "
+                "(exempt from the 200-line code cap). When decomposing implementation work, use `push_task` to push atomic subtasks.\n"
+                if is_design_role
+                else f"2. **Atomic Decomposition**: Keep code changes under {task.max_lines_changed} lines. If task is large, `push_task` smaller subtasks first.\n"
+            )
             prompt_parts.append("## 🚨 STRICT / OPINIONATED MODE ACTIVE")
             prompt_parts.append(
                 "1. **Hyper-Disciplined Stack Hygiene**: NEVER touch or edit files outside `Allowed Files` below. "
                 "The harness runs deterministic boundary checks and will REJECT unauthorized file modifications.\n"
-                "2. **Atomic Decomposition**: Keep changes under 200 lines. If task is large, `push_task` smaller subtasks first.\n"
-                "3. **Mandatory Verification before Pop**: Never claim completion without empirical proof (exit code 0).\n"
+                + rule_two
+                + "3. **Mandatory Verification before Pop**: Never claim completion without empirical proof (exit code 0).\n"
                 "4. **Zero Fluff & Extreme Brevity**: Do not include conversational pleasantries, greetings, or apologies. "
                 "Keep `summary` strictly under 250 characters.\n"
             )
