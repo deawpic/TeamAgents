@@ -68,15 +68,16 @@
 
 ## 👥 บทบาทภายในทีม (Team Roles)
 
-โครงสร้างทีมประกอบด้วย 5 บทบาทหลัก:
+โครงสร้างทีมประกอบด้วย 6 บทบาทหลัก:
 
 | บทบาท (Role) | รหัส Agent | หน้าที่หลัก | อ้างอิง Skills |
 | :--- | :--- | :--- | :--- |
-| **📋 Product Manager (PM)** | `pm_agent` | วิเคราะห์ความต้องการ, ร่าง PRD, จัดทำ User Stories และ Acceptance Criteria | [product-management](.agents/skills/product-management/SKILL.md) |
-| **📐 Software Architect** | `architect_agent` | ออกแบบโครงสร้างระบบ, วาง Schema ฐานข้อมูล, เลือก Design Patterns, เขียน ADR | [software-architecture](.agents/skills/software-architecture/SKILL.md) |
-| **⚙️ Backend Developer** | `backend_agent` | พัฒนา API, เขียน Business Logic หลังบ้าน, ยืนยันความถูกต้องผ่าน Schema Models และ Static Check (โหมด Implementation-Only เป็นหลัก) | [backend-development](.agents/skills/backend-development/SKILL.md) |
-| **🎨 Frontend Developer** | `frontend_agent` | พัฒนาหน้าจอ UI/UX, จัดการ State, ตรวจสอบไวยากรณ์ Type และ Visual States (โหมด Implementation-Only เป็นหลัก) | [frontend-development](.agents/skills/frontend-development/SKILL.md) |
-| **🧪 QA Engineer (Gatekeeper)** | `qa_agent` | ผู้เฝ้าประตูความจริงและควบคุมการใช้ Token ตรวจสอบโค้ดด้วย Static Check (Exit code 0) โดยค่าเริ่มต้น และรัน Unit Test เฉพาะเมื่อผู้ใช้ระบุ | [qa-automation](.agents/skills/qa-automation/SKILL.md), [anti-hallucination](.agents/skills/anti-hallucination-guardian/SKILL.md) |
+| **📋 Product Manager (PM)** | `pm_agent` | วิเคราะห์ความต้องการ, ถามคำถามเมื่อไม่ชัดเจน, ร่าง PRD, User Stories (Gherkin + Edge Cases), RICE/MoSCoW | [product-management](.agents/skills/product-management/SKILL.md) |
+| **📐 Software Architect** | `architect_agent` | ออกแบบระบบแบบ Simplicity-First, Database/Indexing, STRIDE Threat Model, API Contracts, MADR ADR | [software-architecture](.agents/skills/software-architecture/SKILL.md) |
+| **⚙️ Backend Developer** | `backend_agent` | พัฒนา API แบบ Parse-Once Validation, Auth/Authz ปลอดภัย, Query Optimization, Resilient Retries (โหมด Implementation-Only) | [backend-development](.agents/skills/backend-development/SKILL.md), [systematic-debugging](.agents/skills/systematic-debugging/SKILL.md) |
+| **🎨 Frontend Developer** | `frontend_agent` | พัฒนา UI แบบ Anti-Slop, ครบทุก UI States, Typed `apiClient`, Race-Safe Async, WCAG 2.2 AA (โหมด Implementation-Only) | [frontend-development](.agents/skills/frontend-development/SKILL.md), [systematic-debugging](.agents/skills/systematic-debugging/SKILL.md) |
+| **🔍 Code Reviewer** | `reviewer_agent` | ตรวจ Agreement ข้าม Boundary, Refutation Gate 5 ข้อ, Checklist 5 แกน (ไม่จับผิดสไตล์) | [code-review](.agents/skills/code-review/SKILL.md), [anti-hallucination](.agents/skills/anti-hallucination-guardian/SKILL.md) |
+| **🧪 QA Engineer (Gatekeeper)** | `qa_agent` | เฝ้าประตูความจริง, ตรวจ Static Check (Exit code 0), รายงาน Passed/Failed/Did Not Run, ตรวจ API Contract Compatibility, และควบคุม Testing Mode Opt-In | [qa-automation](.agents/skills/qa-automation/SKILL.md), [anti-hallucination](.agents/skills/anti-hallucination-guardian/SKILL.md), [systematic-debugging](.agents/skills/systematic-debugging/SKILL.md) |
 
 ---
 
@@ -85,11 +86,14 @@
 ```mermaid
 flowchart TD
     User["👤 User Request"] --> PM["📋 Product Manager<br/>PRD & User Stories"]
-    PM --> Arch["📐 Software Architect<br/>System Design & Schema"]
+    PM --> Arch["📐 Software Architect<br/>Design, Schema & STRIDE"]
     Arch --> BE["⚙️ Backend Developer<br/>Implementation-Only"]
     Arch --> FE["🎨 Frontend Developer<br/>Implementation-Only"]
-    BE --> ModeDecision{"🔍 ตรวจสอบคำขอ<br/>Testing Mode Opt-In?"}
-    FE --> ModeDecision
+    BE --> Review["🔍 Code Reviewer<br/>Agreement & 5-Axis Audit"]
+    FE --> Review
+    Review -- "Changes Requested" --> BE
+    Review -- "Changes Requested" --> FE
+    Review -- "Approved" --> ModeDecision{"🔍 ตรวจสอบคำขอ<br/>Testing Mode Opt-In?"}
 
     ModeDecision -- "❌ ไม่ได้ระบุ (Default Mode)" --> FastGate["⚡ Lightweight Verification Gate<br/>- tsc --noEmit / mypy / ruff<br/>- Zero Test Creation / Run<br/>- Exit Code 0"]
     ModeDecision -- "✅ สั่งเขียน/รัน Test (Opt-In)" --> TestGate["🧪 Targeted Test Gate<br/>- Minimal Scope & Stub<br/>- Log Suppression Flags<br/>- Max 2 Auto-Fix Attempts"]
@@ -176,13 +180,15 @@ python3 -m harness.cli inspect-stack
 - `docs/` : เอกสารข้อกำหนดและนโยบาย
   - `docs/architecture/deterministic-harness.md` : สเปกสถาปัตยกรรม State Machine ฉบับเต็ม
   - `docs/policies/unittest-policy.md` : นโยบายควบคุม Unit Test และการประหยัด Token ฉบับสมบูรณ์
-- `.agents/` : โครงสร้างความสามารถและทักษะของ Agent ตามมาตรฐาน Antigravity
-  - `.agents/skills/anti-hallucination-guardian/SKILL.md` : ระบบตรวจสอบความจริงเชิงประจักษ์และการควบคุม Token
-  - `.agents/skills/qa-automation/SKILL.md` : กระบวนการ QA Gatekeeper, Lightweight Verification และ Guardrails เมื่อเข้า Testing Mode
-  - `.agents/skills/backend-development/SKILL.md` : ทักษะงานฝั่งเซิร์ฟเวอร์แบบเน้น Implementation และ Schema Validation
-  - `.agents/skills/frontend-development/SKILL.md` : ทักษะงานฝั่งหน้าบ้านและการตรวจสอบ TypeScript
-  - `.agents/skills/product-management/SKILL.md` : ทักษะด้านการจัดการผลิตภัณฑ์ (PRD, Stories, Acceptance Criteria)
-  - `.agents/skills/software-architecture/SKILL.md` : ทักษะด้านสถาปัตยกรรม (Schema, Diagrams, ADRs)
+- `.agents/` : โครงสร้างความสามารถและทักษะของ Agent ตามมาตรฐาน Antigravity (8 Skills)
+  - `.agents/skills/anti-hallucination-guardian/SKILL.md` : ระบบป้องกันอาการหลอน, Verified vs Inferred Claims, Prompt-Injection Defense และการควบคุม Token
+  - `.agents/skills/code-review/SKILL.md` : ตรวจ Agreement ข้าม Boundary, 5-Element Refutation Gate, Checklist 5 แกน และกฎการรับ Feedback
+  - `.agents/skills/systematic-debugging/SKILL.md` : กระบวนการสืบค้น Root Cause 4 ขั้นตอน (สอดคล้อง Zero-Test & Max 2 Attempts)
+  - `.agents/skills/qa-automation/SKILL.md` : กระบวนการ QA Gatekeeper, Verification Gate, Contract Compatibility, และ Guardrails เมื่อเข้า Testing Mode
+  - `.agents/skills/backend-development/SKILL.md` : ทักษะฝั่งเซิร์ฟเวอร์แบบ Parse-Once Validation, Auth/Authz, SQL Optimization และ Resilient Retries
+  - `.agents/skills/frontend-development/SKILL.md` : ทักษะฝั่งหน้าบ้านแบบ Anti-Slop, Full UI State Matrix, Typed `apiClient`, Race-Safe Async และ WCAG 2.2 AA
+  - `.agents/skills/product-management/SKILL.md` : ทักษะจัดการผลิตภัณฑ์ (Clarification, Evidence-First PRD, Gherkin Stories, RICE/MoSCoW)
+  - `.agents/skills/software-architecture/SKILL.md` : ทักษะสถาปัตยกรรม (Simplicity-First, Context-Driven DB/Indexes, STRIDE Threat Model, MADR ADRs)
 - `README.md` : เอกสารแนะนำโปรเจกต์ โครงสร้างทีม และคู่มือการใช้งาน
 
 ---

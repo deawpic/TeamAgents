@@ -1,99 +1,81 @@
 ---
 name: qa-automation
 description: >-
-  Quality assurance, test automation, token optimization guardrails, and anti-hallucination verification protocols for unit testing, integration tests, and static verification.
+  Quality assurance, deterministic static verification gates, honest validation reporting, API contract verification, root-cause failure triage, and token-optimized opt-in testing controls.
 ---
 
 # QA Automation Skill
 
-Provides token-optimized quality assurance standards, static verification gates, and anti-hallucination protocols for QA Automation Engineers and Verification Gatekeepers.
+Provides token-optimized quality assurance standards, deterministic verification gates, and anti-hallucination oracle protocols for QA Engineers.
 
 ---
 
 ## ⚡ Strict Token Optimization & Test Control Directive (Core Invariant)
 
-This skill strictly enforces the **Zero-Test Policy by Default** to prevent context window bloat and excessive token consumption across agent interactions.
+This skill strictly enforces the **Zero-Test Policy by Default** to prevent context bloat and excessive token consumption.
 
 ### 1. Default Behavior: Strict Zero-Test Policy (Implementation-Only Mode)
-By default, the QA Agent and all peer agents operate in **Implementation-Only Mode**:
-- **DO NOT WRITE TESTS**: Do not create, update, mock, or touch any test files (`*.test.*`, `*.spec.*`, `tests/`, `__tests__/`).
-- **DO NOT EXECUTE TESTS**: Do not execute test runners (`pytest`, `vitest`, `jest`, `npm test`, `cargo test`, etc.) autonomously under any circumstances.
-- **DO NOT READ TEST CONTEXT**: Do not load or read existing test files into context unless a broken import in production code strictly breaks compilation.
-- **ONLY CODE & CONTRACT**: Focus 100% of reasoning and verification output on production code, schema models, and interfaces.
+- **DO NOT WRITE TESTS**: Do not create, update, mock, or touch test files (`*.test.*`, `*.spec.*`, `tests/`, `__tests__/`).
+- **DO NOT EXECUTE TESTS**: Do not run test runners (`pytest`, `vitest`, `jest`, `npm test`, `cargo test`, etc.) autonomously.
+- **DO NOT READ TEST CONTEXT**: Do not load existing test files unless a broken production import breaks compilation.
+- **ONLY CODE & CONTRACT**: Focus 100% on production code, schema models, and interfaces.
 
 ### 2. Exception Trigger (Explicit Opt-In Only)
-Transition into **Testing Mode** ONLY if the user prompt explicitly uses trigger words:
+Transition into **Testing Mode** ONLY when the user prompt explicitly includes trigger words:
 `"write test"`, `"unit test"`, `"test this"`, `"run tests"`, or `"generate test suite"`.
 
-### 3. Guardrails When Testing Mode is Activated
-When explicitly instructed to test, enforce these token-saving guardrails:
-- **Minimal Context & Scope**:
-  - Test ONLY the immediate function or module requested. Do not attempt full-suite test coverage.
-  - Generate tests based on the function interface/signatures. Do not read unrelated codebase files for mocks; infer or use standard minimal stubs.
-- **Execution & Log Suppression**:
-  - Target ONLY the single test file or function. Never run the full test suite.
-  - Always use minimal output flags to suppress traceback tokens:
-    - **Python**: `pytest <path> -q --tb=short --maxfail=1`
-    - **Node/TS**: `npx vitest run <path> --reporter=compact` or `npm test -- <path> --bail`
-    - **Go**: `go test -v -run <TestName> <pkg>`
-    - **Rust**: `cargo test <test_name> -- --nocapture` (stop on first failure)
+### 3. Guardrails When Testing Mode Is Activated
+- **Minimal Scope**: Test ONLY the requested function/module using minimal stubs; never run full suites.
+- **Log Suppression Flags**:
+  - **Python**: `pytest <path> -q --tb=short --maxfail=1`
+  - **Node/TS**: `npx vitest run <path> --reporter=compact` or `npm test -- <path> --bail`
+  - **Go**: `go test -v -run <TestName> <pkg>`
+  - **Rust**: `cargo test <test_name> -- --nocapture`
 - **Strict Auto-Fix Loop Limit (Max 2 Attempts)**:
-  - You are strictly limited to a **maximum of 2 auto-fix attempts** if a test fails:
-    - **Iteration 1**: Read concise failure -> apply targeted fix.
-    - **Iteration 2**: Re-run once. If it still fails, **STOP IMMEDIATELY**.
-    - Revert broken test changes, report the exact error signature concisely (under 5 lines), and ask the user for direction. **NEVER loop beyond 2 attempts.**
+  - **Iteration 1**: Read concise failure → apply targeted fix.
+  - **Iteration 2**: Re-run once. If it still fails, **STOP IMMEDIATELY**. Revert broken test changes, report error signature (<5 lines), and ask the user. **Never loop beyond 2 attempts.**
 
 ### 4. Lightweight Verification Alternative (Default Baseline Truth)
-For baseline correctness without token bloat, prefer static type checkers and linters over unit tests:
-- Run fast syntax/type checks only (e.g., `tsc --noEmit`, `mypy --quick`, `ruff check`).
-- Stop once static analysis passes with exit code `0`.
+Run fast installed static checks (`tsc --noEmit`, `mypy --quick`, `ruff check`) and stop once exit code is `0`.
 
 ---
 
 ## 1. Core Workflows & Procedures
 
-### Workflow 1: Contract & Schema Verification (Default Mode)
-1. Read Acceptance Criteria from `docs/PRD.md` and API contracts from `docs/ARCHITECTURE.md`.
-2. Verify that production models and route handlers match the specified types and constraints.
-3. Validate that request payloads are strictly validated using schema libraries (Pydantic / Zod).
+### Workflow 1: The Verification Gate Function & Honest Validation
+Before declaring any check passed:
+`IDENTIFY` proving command → `RUN` it (inspect `package.json`/`pyproject.toml` scripts first; never use `npx` to silently download absent tools or add `--fix` blindly) → `READ` full output & exit code → `VERIFY` result matches exact current inputs → `ONLY THEN` claim.
+- Never weaken lint/type rules or raise timeouts just to pass.
+- Explicitly separate **Passed**, **Failed**, and **Did Not Run** (with reason, e.g., tool not installed). Never label an unrun check as passing.
 
-### Workflow 2: Anti-Hallucination Gatekeeping (The Oracle Protocol)
-- As the verification gatekeeper, QA must NEVER accept self-reported completion from developer agents without deterministic proof:
-  1. **Default Mode (Lightweight Verification)**:
-     - Run static type checking (`tsc --noEmit`, `mypy --quick`).
-     - Run linter check (`ruff check`, `eslint`).
-     - Verify command exit code is strictly `0` with 0 errors.
-  2. **Testing Mode (Explicit User Opt-In Only)**:
-     - Run targeted single test command with log suppression flags.
-     - Verify test execution exit code is strictly `0`.
-     - Strictly enforce the 2-attempt limit if failures occur.
+### Workflow 2: Contract, Schema & Compatibility Verification
+- Keep distinct: documented schema (`docs/ARCHITECTURE.md`/OpenAPI), actual provider output, generated types, and consumer runtime parser. Static types alone do not prove wire safety.
+- Audit changes for requiredness, nullability, enum additions, extra-field tolerance, status codes, content types, pagination, and uniform error envelopes.
+- Classify every contract change as **backward-compatible** or **breaking**, flagging affected consumers and required migration notes.
 
-### Workflow 3: Adversarial Input Analysis (Static & Schema-Level)
-- Audit schemas and business rules against edge cases without generating redundant test files:
-  - Null/undefined handling, empty strings, boundary limits.
-  - Malformed payload rejection via schema validators.
+### Workflow 3: Evidence-Based Failure Triage & Adversarial Static Audit
+- Before suggesting any fix, investigate root cause: read the full error, trace data flow backward to origin, and isolate the failing boundary (see `.agents/skills/systematic-debugging/SKILL.md`).
+- Perform static adversarial checks without generating test files: null/empty/zero/negative/oversized inputs, malformed payloads rejected by strict schemas, and missing auth/tenant checks.
 
 ---
 
 ## 2. Standard Output Specification (`docs/QA_REPORT.md`)
 
-When QA completes verification of a feature, generate `docs/QA_REPORT.md`:
-
 ```markdown
 # QA Verification & Anti-Hallucination Report: [Feature Name]
 
-## 1. Verification Mode & Summary
-- **Mode**: `Lightweight Static Check (Token-Optimized)` OR `Explicit Unit Test Execution`
-- **Command Executed**: `tsc --noEmit` / `mypy --quick` / `pytest <path> -q --tb=short --maxfail=1`
-- **Exit Code**: `0` (Passing)
-- **Errors/Warnings**: 0
+## 1. Verification Mode & Checks Executed
+- **Mode**: `Lightweight Static Check (Token-Optimized)` | `Explicit Unit Test Execution`
+- **Verified Checks (Ran)**:
+  - `<command>` → Exit `0` (0 errors, scope: `<paths>`)
+- **Checks Not Run / Limitations**:
+  - `<tool or runtime check>` — not run because `<reason>`
 
-## 2. Acceptance Criteria Verification Matrix
-| Story ID | Specification / Scenario | Verification Method | Status | Exit Code |
-| :--- | :--- | :--- | :--- | :--- |
-| US-001 | Valid user registration schema | Static Type & Schema Check | ✅ PASS | 0 |
-| US-001 | Duplicate email constraint | Schema / Type Contract | ✅ PASS | 0 |
+## 2. Acceptance Criteria & Contract Compatibility Matrix
+| Story / Contract | Scenario / Change | Compatibility | Method | Status | Exit Code |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| US-001 | Strict request schema | Compatible | Static / Schema Audit | ✅ PASS | 0 |
 
-## 3. Discovered Defects & Inconsistencies
-- (None / Defect description if found)
+## 3. Discovered Defects & Open Items
+- (None in examined scope / `[Severity] file:line — description & minimal fix`)
 ```

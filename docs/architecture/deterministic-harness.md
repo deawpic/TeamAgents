@@ -38,14 +38,14 @@ The system strictly decouples the **Deterministic Control Plane** from the **Pro
 
 | Module | File | Role |
 | :--- | :--- | :--- |
-| **Schemas** | [`harness/schemas.py`](file:///home/deaw/Projects/TeamAgents/harness/schemas.py) | Pydantic-style dataclasses for `TaskFrame`, `StructuredOutput`, `SystemState`, and `TaskBudget`. |
-| **Stack Manager** | [`harness/task_stack.py`](file:///home/deaw/Projects/TeamAgents/harness/task_stack.py) | Atomic file manager for `stack.json`. Supports `push`, `pop`, `peek`, and hierarchical parent-child tracking. |
-| **Sanitizer** | [`harness/sanitizer.py`](file:///home/deaw/Projects/TeamAgents/harness/sanitizer.py) | Deterministic JSON block extractor and syntax repairer (zero token consumption). |
-| **Verifier Gate** | [`harness/verifier.py`](file:///home/deaw/Projects/TeamAgents/harness/verifier.py) | Ground-truth verification: checks physical existence of files and compiles Python/JSON syntax. |
-| **Delta Extractor** | [`harness/git_diff.py`](file:///home/deaw/Projects/TeamAgents/harness/git_diff.py) | Unified git diff extractor for modified artifacts to prune tokens. |
-| **JIT Prompt Builder** | [`harness/prompt_builder.py`](file:///home/deaw/Projects/TeamAgents/harness/prompt_builder.py) | Just-In-Time prompt assembler combining persona, task, diff, and output schema. |
-| **State Machine** | [`harness/state_machine.py`](file:///home/deaw/Projects/TeamAgents/harness/state_machine.py) | FSM engine enforcing transitions, circuit breakers, and handoffs. |
-| **CLI Tool** | [`harness/cli.py`](file:///home/deaw/Projects/TeamAgents/harness/cli.py) | Command-line management tool for initializing, advancing, and inspecting the harness. |
+| **Schemas** | [`harness/schemas.py`](harness/schemas.py) | Pydantic-style dataclasses for `TaskFrame`, `StructuredOutput`, `SystemState`, and `TaskBudget`. |
+| **Stack Manager** | [`harness/task_stack.py`](harness/task_stack.py) | Atomic file manager for `stack.json`. Supports `push`, `pop`, `peek`, and hierarchical parent-child tracking. |
+| **Sanitizer** | [`harness/sanitizer.py`](harness/sanitizer.py) | Deterministic JSON block extractor and syntax repairer (zero token consumption). |
+| **Verifier Gate** | [`harness/verifier.py`](harness/verifier.py) | Ground-truth verification: checks physical existence of files and compiles Python/JSON syntax. |
+| **Delta Extractor** | [`harness/git_diff.py`](harness/git_diff.py) | Unified git diff extractor for modified artifacts to prune tokens. |
+| **JIT Prompt Builder** | [`harness/prompt_builder.py`](harness/prompt_builder.py) | Just-In-Time prompt assembler combining persona, task, diff, and output schema. |
+| **State Machine** | [`harness/state_machine.py`](harness/state_machine.py) | FSM engine enforcing transitions, circuit breakers, and handoffs. |
+| **CLI Tool** | [`harness/cli.py`](harness/cli.py) | Command-line management tool for initializing, advancing, and inspecting the harness. |
 
 ---
 

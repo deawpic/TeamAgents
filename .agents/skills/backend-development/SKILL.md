@@ -1,60 +1,65 @@
 ---
 name: backend-development
 description: >-
-  Backend engineering procedures for API scaffolding (REST/GraphQL), database query optimization, service integration, and business logic implementation with clean architecture.
+  Backend engineering procedures for API scaffolding, parse-once validation, auth/authz security, SQL optimization, atomic transactions, and resilient external integrations with clean architecture.
 ---
 
 # Backend Development Skill
 
-Provides engineering standards, code structure guidelines, and token-optimized implementation workflows for Senior Backend Developers.
+Provides security-hardened, token-optimized implementation standards for Senior Backend Engineers.
 
 ---
 
 ## ⚡ Token Optimization Note (Implementation-Only Mode)
 By default, backend engineers operate in **Implementation-Only Mode**:
 - Do not write, execute, or read unit test files unless explicitly requested by the user (`"write test"`, `"unit test"`, etc.).
-- Rely on schema validation models (Pydantic, Zod) and static type checking (`mypy --quick`, `tsc --noEmit`) for deterministic baseline correctness.
+- Rely on strict schema validation models (Pydantic, Zod) and static type/lint checks (`mypy --quick`, `ruff check`, `tsc --noEmit`) with exit code `0` for deterministic baseline verification.
 
 ---
 
 ## 1. Core Workflows & Procedures
 
-### Workflow 1: API Scaffolding & Routing
-1. Read API contracts from `docs/ARCHITECTURE.md` or OpenAPI specifications.
-2. Implement route handlers, request validation models (e.g. Pydantic / Zod), and response serialization.
-3. Enforce standardized HTTP status codes (`200 OK`, `201 Created`, `400 Bad Request`, `401 Unauthorized`, `403 Forbidden`, `404 Not Found`, `422 Unprocessable Entity`, `500 Internal Error`).
-4. Ensure global exception handling returns uniform JSON error envelopes:
+### Workflow 1: API Scaffolding & Parse-Once Validation
+1. Read contracts from `docs/ARCHITECTURE.md` or OpenAPI specs; confirm installed dependencies before importing.
+2. **Parse once at the boundary**: Validate wire input into strict typed models (e.g., Pydantic `extra="forbid"`, Zod `.strict()`). Pass the **parsed object** downstream—never spread raw request bodies.
+3. Reject partial numeric parses (`"12abc"`), unsafe integers, unexpected properties, and oversized payloads; enforce body size limits before parsing.
+4. Use standardized HTTP status codes (`200`, `201`, `204`, `400`, `401`, `403`, `404`, `409`, `422`, `429`, `500`) and uniform JSON error envelopes:
    ```json
    {
      "error": {
        "code": "RESOURCE_NOT_FOUND",
-       "message": "User with ID '123' was not found",
+       "message": "Resource was not found",
        "details": {}
      }
    }
    ```
 
-### Workflow 2: Business Logic & Clean Architecture Layering
-- **Controller/Router Layer**: Parses requests, validates headers/params, calls services.
-- **Service/Domain Layer**: Houses pure business logic, orchestration, and domain rules.
-- **Repository/Data Layer**: Encapsulates database queries (ORM / SQL), caching, and persistence.
-- Never leak raw database queries into HTTP controllers.
+### Workflow 2: Security, Auth & Clean Architecture Layering
+- **Controller/Router**: Parses requests, enforces request limits, invokes services.
+- **Service/Domain**: Holds pure business logic, authorization rules, and orchestration.
+- **Repository/Data**: Encapsulates parameterized queries, transactions, and persistence (no raw DB calls in controllers).
+- **Authentication**: Verify token signatures, fixed algorithm, exact `issuer`/`audience`, and required claims *before* trusting identity. Never accept caller-selected algorithms. Use maintained password hashing (prefer Argon2id) and atomic refresh-token rotation storing only digests.
+- **Authorization**: Enforce owner/tenant predicates directly inside DB queries/mutations to avoid check-then-write races. Allowlist writable fields; never add implicit admin bypasses.
+- **Secrets & Logging**: Load secrets from env/secret manager and fail fast if missing (without printing values). Never log raw tokens, passwords, credentials, request bodies, or full DB exceptions.
 
-### Workflow 3: Database Query Optimization & Transactions
-- Avoid N+1 query problems by using eager loading / joins (`select_related`, `prefetch_related`, `JOIN FETCH`).
-- Wrap multi-table mutation operations in atomic transactions with rollback safeguards.
-- Add database indexes on frequently filtered/joined foreign keys.
+### Workflow 3: Database Query Performance & Transactions
+- Use parameterized queries exclusively; never concatenate user input into SQL or shell commands.
+- Eliminate N+1 queries via eager loading/joins or bounded batch fetches.
+- Wrap multi-table mutations in atomic transactions with explicit rollback handling.
+- When optimizing slow SQL, inspect query plans against representative data and preserve exact query semantics.
 
-### Workflow 4: Third-Party Service Integration
-- Implement resilient HTTP client wrappers with timeout caps, retries, and circuit breakers.
-- Store all secrets and URLs in environment variables (never hardcode in source).
+### Workflow 4: Resilient External Service Integration
+- **Classify responses**: Terminal client errors (`400`, `401`, `403`, `404`) → do not retry. Transient errors (`408`, `429`, `500`, `502`, `503`, `504`) → retry with backoff.
+- **Replay safety**: Retry ONLY idempotent/replay-safe operations (`GET`, `HEAD`, `OPTIONS`, `PUT`, `DELETE`, or explicit idempotency-keyed writes).
+- **Honor upstream hints**: Treat `Retry-After` / reset headers as minimum waits; never truncate them. Use capped exponential backoff with full jitter and a hard total-elapsed deadline.
+- **SSRF & resource guards**: Restrict outbound schemes/hosts/redirects/timeouts/response sizes; release unused response bodies before sleeping.
 
 ---
 
 ## 2. Backend Verification Checklist
-
-Before completing backend implementation tasks, verify:
-- [ ] All request payloads are strictly validated against schema models.
-- [ ] Linter and type-checker pass with 0 errors (`mypy --quick`, `ruff check`, or `tsc --noEmit`).
-- [ ] Strict Zero-Test Policy observed: unit tests written or run ONLY if explicitly requested by user prompt.
+- [ ] All inputs parsed once with strict schemas; downstream handlers use only validated data.
+- [ ] Authz owner/tenant predicates enforced atomically; queries parameterized; no secrets logged.
+- [ ] External retries bounded, replay-safe, and respect `Retry-After`.
+- [ ] Static type checker & linter pass with exit code `0` (`mypy --quick`, `ruff check`, or `tsc --noEmit`).
+- [ ] Strict Zero-Test Policy observed: tests written/run ONLY on explicit user opt-in.
 - [ ] No hardcoded credentials, secret keys, or absolute local paths.
